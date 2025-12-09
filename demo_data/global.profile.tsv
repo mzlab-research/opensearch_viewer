@@ -1,0 +1,11 @@
+peak_apex	peak_lower	peak_upper	PSMs	peak_signal	percent_also_in_unmodified	mapped_mass_1	mapped_mass_2	similarity	rt_shift	localized_PSMs	n-term_localization_rate	AA1	AA1_enrichment_score	AA1_psm_count	AA2	AA2_enrichment_score	AA2_psm_count	AA3	AA3_enrichment_score	AA3_psm_count	dataset01_PSMs	dataset01_percent_PSMs	dataset01_peptides	dataset01_percent_also_in_unmodified
+-0.00200	-0.00700	0.00640	127	8.12	100.00			0.965	-0.2	4											127	19.937	28	100.00	
+57.02000	57.01000	57.03000	95	3.70	82.61	Iodoacetamide derivative/Addition of Glycine/Addition of G		0.766	-8.9	94	26.32	K	4.7	57	H	3.9	14				95	14.914	23	82.61	
+74.03540	74.02540	74.04540	56	3.03	87.50	Unannotated mass-shift 74.0354		0.796	-16.8	51		D	3.9	13	E	3.6	21				56	8.791	8	87.50	
+37.94360	37.94300	37.95360	17	2.58	75.00	Replacement of 2 protons by calcium		0.657	-9.9	15											17	2.669	8	75.00	
+41.02620	41.01620	41.03620	35	2.42	69.23	amidination of lysines or N-terminal amines with methyl acetimidate		0.668	85.3	35	22.86	K	3.4	15							35	5.495	13	69.23	
+42.02180	42.01540	42.03180	27	1.59	76.92	Guanidination/amidino		0.717	114.3	27	14.81	K	4.0	14							27	4.239	13	76.92	
+71.03420	71.02420	71.04420	13	1.13	71.43	Acrylamide adduct/Addition of A		0.632	20.0	12	23.08	K	4.4	7							13	2.041	7	71.43	
+-18.01440	-18.02440	-18.00950	14	0.81	100.00	Dehydration/Pyro-glu from E		0.817	-37.7	14	78.57										14	2.198	4	100.00	
+114.04420	114.03420	114.05420	33	0.68	71.43	ubiquitinylation residue/Double Carbamidomethylation/Addition of N		0.693	50.4	26	9.09	K	5.6	19							33	5.181	14	71.43	
+15.99560	15.98560	16.00030	16	0.45	100.00	Oxidation or Hydroxylation		0.741	-106.4	12	6.25										16	2.512	7	100.00	

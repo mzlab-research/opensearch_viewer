@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FragPipe Open Search Viewer</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+	<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <style>
+        body { padding: 20px; background-color: #f8f9fa; }
+        .sequence-container {
+            font-family: 'Courier New', Courier, monospace;
+            line-height: 2.5; /* 增加行高方便显示 */
+            word-break: break-all;
+            background: white;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+            font-size: 16px;
+        }
+        .aa {
+            padding: 2px 4px;
+            margin: 0 1px;
+            border-radius: 3px;
+            position: relative;
+            cursor: default;
+            color: #ccc; /* 默认未覆盖的序列颜色变淡 */
+        }
+        .aa.covered {
+            color: #333; /* 被肽段覆盖的区域颜色加深 */
+            font-weight: bold;
+        }
+        /* 修饰位点样式 */
+        .aa.modified {
+            background-color: #ffc107;
+            color: #000;
+            cursor: pointer;
+            border: 1px solid #d39e00;
+        }
+        .aa.modified:hover {
+            background-color: #ff9800;
+        }
+        .legend-box {
+            display: inline-block;
+            width: 15px;
+            height: 15px;
+            margin-right: 5px;
+            vertical-align: middle;
+        }
+        #modDetailModal .modal-body {
+            max-height: 60vh;
+            overflow-y: auto;
+        }
+        .loading-overlay {
+            position: fixed; top:0; left:0; width:100%; height:100%;
+            background: rgba(255,255,255,0.8);
+            display: none; justify-content: center; align-items: center; z-index: 9999;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container-fluid">
+    <h2 class="mb-4">FragPipe PTM 交互式查看器</h2>
+    
+    <div class="card mb-4">
+        <div class="card-header">1. 数据加载 (纯本地处理，数据不会上传)</div>
+        <div class="card-body">
+            <div class="row g-3">
+                <div class="col-md-4">
+                    <label class="form-label">上传 protein.tsv</label>
+                    <input type="file" class="form-control" id="fileProtein">
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label">上传 psm.tsv</label>
+                    <input type="file" class="form-control" id="filePsm">
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label">上传 .fasta</label>
+                    <input type="file" class="form-control" id="fileFasta">
+                </div>
+            </div>
+            <div class="mt-3">
+                <button class="btn btn-primary" onclick="loadData()">开始分析</button>
+                <span id="statusText" class="ms-3 text-muted"></span>
+            </div>
+        </div>
+    </div>
+
+    <div class="card" id="displayArea" style="display:none;">
+        <div class="card-header d-flex justify-content-between align-items-center">
+            <span>2. 结果查看</span>
+            <select class="form-select w-50" id="proteinSelect" onchange="renderSelectedProtein()">
+                <option value="">请选择一个蛋白...</option>
+            </select>
+        </div>
+        <div class="card-body">
+            <h4 id="proteinTitle"></h4>
+            <p id="proteinDesc" class="text-muted"></p>
+            
+            <div class="mb-2">
+                <span class="badge bg-warning text-dark">修饰位点 (点击查看详情)</span>
+                <span class="badge bg-secondary">未覆盖序列</span>
+                <span class="badge bg-dark">肽段覆盖序列</span>
+            </div>
+
+            <div id="sequenceView" class="sequence-container">
+                </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="modDetailModal" tabindex="-1">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">修饰详情</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <p><strong>位点:</strong> <span id="modalSite"></span></p>
+                <table class="table table-striped table-sm text-center">
+                    <thead>
+                        <tr>
+                            <th>Spectrum</th>
+                            <th>Delta Mass</th>
+                            <th>Observed Mod (推测)</th>
+                            <th>Peptide Sequence (Open Search)</th>
+                            <th>E-value</th>
+                        </tr>
+                    </thead>
+                    <tbody id="modalTableBody">
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="loading-overlay" id="loading">
+    <div class="spinner-border text-primary" role="status"></div>
+    <span class="ms-2 h4">正在解析大文件，请稍候...</span>
+</div>
+
+<script>
+    // 全局数据存储
+    let globalData = {
+        proteins: {}, // ID -> Info
+        psms: [],     // Array of PSM objects
+        fasta: {},    // ID -> Sequence String
+        psmByProtein: {} // ProteinID -> [PSM Indices]
+    };
+
+    // 辅助函数：从 FASTA Header 提取 ID (兼容 Uniprot 格式 sp|ID|Name)
+    function extractId(header) {
+        // 尝试提取两竖线中间的 ID
+        const parts = header.split('|');
+        if (parts.length >= 2) return parts[1];
+        // 否则取第一个空格前的部分
+        return header.split(' ')[0];
+    }
+
+    // 解析 FASTA
+    function parseFasta(content) {
+        const lines = content.split('\n');
+        let currentId = null;
+        let currentSeq = [];
+        
+        lines.forEach(line => {
+            line = line.trim();
+            if (line.startsWith('>')) {
+                if (currentId) {
+                    globalData.fasta[currentId] = currentSeq.join('');
+                }
+                currentId = extractId(line.substring(1)); // 去掉 >
+                currentSeq = [];
+            } else {
+                currentSeq.push(line);
+            }
+        });
+        if (currentId) globalData.fasta[currentId] = currentSeq.join('');
+        console.log(`FASTA 解析完成，共 ${Object.keys(globalData.fasta).length} 条序列`);
+    }
+
+    // 主加载函数
+    async function loadData() {
+        const pInput = document.getElementById('fileProtein').files[0];
+        const psmInput = document.getElementById('filePsm').files[0];
+        const fInput = document.getElementById('fileFasta').files[0];
+
+        if (!pInput || !psmInput || !fInput) {
+            alert("请先选择所有三个文件！");
+            return;
+        }
+
+        document.getElementById('loading').style.display = 'flex';
+        document.getElementById('statusText').innerText = "正在读取文件...";
+
+        try {
+            // 1. 读取 FASTA
+            const fastaText = await fInput.text();
+            parseFasta(fastaText);
+
+            // 2. 解析 Protein TSV
+            Papa.parse(pInput, {
+                header: true,
+                skipEmptyLines: true,
+                complete: function(results) {
+                    results.data.forEach(row => {
+                        // FragPipe protein.tsv 的 ID 通常在 "Protein ID" 列
+                        const pid = row['Protein ID'];
+                        if (pid) {
+                            globalData.proteins[pid] = row;
+                        }
+                    });
+                    console.log("Protein TSV 解析完成");
+                    parsePSMs(psmInput);
+                }
+            });
+
+        } catch (e) {
+            console.error(e);
+            alert("文件读取失败：" + e.message);
+            document.getElementById('loading').style.display = 'none';
+        }
+    }
+
+    // 单独解析 PSM (通常文件较大)
+    function parsePSMs(file) {
+        Papa.parse(file, {
+            header: true,
+            skipEmptyLines: true,
+            worker: true, // 使用 Worker 防止页面卡死
+            complete: function(results) {
+                globalData.psms = results.data;
+                
+                // 建立索引：Protein ID -> PSM List
+                globalData.psmByProtein = {};
+                results.data.forEach(psm => {
+                    const pid = psm['Protein ID'];
+                    if (!globalData.psmByProtein[pid]) {
+                        globalData.psmByProtein[pid] = [];
+                    }
+                    globalData.psmByProtein[pid].push(psm);
+                });
+
+                document.getElementById('loading').style.display = 'none';
+                document.getElementById('statusText').innerText = "加载完成！";
+                document.getElementById('displayArea').style.display = 'block';
+                
+                initDropdown();
+            }
+        });
+    }
+
+    function initDropdown() {
+        const select = document.getElementById('proteinSelect');
+        select.innerHTML = '<option value="">请选择一个蛋白...</option>';
+        
+        // 按 PSM 数量排序蛋白
+        const sortedProteins = Object.keys(globalData.proteins).sort((a, b) => {
+            const countA = globalData.psmByProtein[a] ? globalData.psmByProtein[a].length : 0;
+            const countB = globalData.psmByProtein[b] ? globalData.psmByProtein[b].length : 0;
+            return countB - countA;
+        });
+
+        sortedProteins.forEach(pid => {
+            const pInfo = globalData.proteins[pid];
+            const psmCount = globalData.psmByProtein[pid] ? globalData.psmByProtein[pid].length : 0;
+            if (psmCount > 0) { // 只显示有 PSM 的蛋白
+                const option = document.createElement('option');
+                option.value = pid;
+                option.innerText = `${pInfo['Entry Name']} (${pid}) - PSMs: ${psmCount}`;
+                select.appendChild(option);
+            }
+        });
+    }
+
+    // 渲染核心逻辑
+    function renderSelectedProtein() {
+        const pid = document.getElementById('proteinSelect').value;
+        if (!pid) return;
+
+        const pInfo = globalData.proteins[pid];
+        const seq = globalData.fasta[pid];
+        const psms = globalData.psmByProtein[pid] || [];
+
+        if (!seq) {
+            alert("FASTA 中未找到该蛋白序列，请检查 ID 是否匹配 (UniProt Accession)。");
+            return;
+        }
+
+        // 更新标题
+        document.getElementById('proteinTitle').innerText = `${pInfo['Entry Name']} (${pid})`;
+        document.getElementById('proteinDesc').innerText = pInfo['Protein Description'];
+
+        // 1. 初始化序列状态数组
+        // status: 0=无覆盖, 1=覆盖, 2=有修饰
+        // mods: 存储该位点的修饰列表
+        let seqMap = new Array(seq.length).fill(0).map(() => ({ status: 0, mods: [] }));
+
+        // 2. 遍历 PSM 填充状态
+        psms.forEach(psm => {
+            const startStr = psm['Protein Start'];
+            if (!startStr) return;
+            const start = parseInt(startStr) - 1; // 转为 0-based 索引
+            
+            // 获取定位信息 (优先使用 Open Search 的 MSFragger Localization 列)
+            // 格式示例: "HGTVVkVK" (小写 k 是修饰)
+            const locSeq = psm['MSFragger Localization'];
+            const deltaMass = parseFloat(psm['Delta Mass']);
+
+            if (locSeq) {
+                for (let i = 0; i < locSeq.length; i++) {
+                    const char = locSeq[i];
+                    const globalIndex = start + i;
+                    
+                    if (globalIndex >= seq.length) continue;
+
+                    // 标记覆盖
+                    if (seqMap[globalIndex].status === 0) seqMap[globalIndex].status = 1;
+
+                    // 检查是否是小写 (修饰位点)
+                    if (char === char.toLowerCase() && char !== char.toUpperCase()) {
+                        // 这是一个修饰
+                        seqMap[globalIndex].status = 2; // 标记为修饰
+                        seqMap[globalIndex].mods.push(psm);
+                    }
+                }
+            } else {
+                // 如果没有 Localization 列，回退到普通覆盖逻辑
+                const pepLen = parseInt(psm['Peptide Length']);
+                for (let i = 0; i < pepLen; i++) {
+                    if (start + i < seq.length) seqMap[start + i].status = Math.max(seqMap[start + i].status, 1);
+                }
+            }
+        });
+
+        // 3. 生成 HTML
+        const container = document.getElementById('sequenceView');
+        container.innerHTML = '';
+
+        for (let i = 0; i < seq.length; i++) {
+            const aaChar = seq[i];
+            const data = seqMap[i];
+            const span = document.createElement('span');
+            span.innerText = aaChar;
+            span.classList.add('aa');
+
+            if (data.status === 1) {
+                span.classList.add('covered');
+            } else if (data.status === 2) {
+                span.classList.add('covered', 'modified');
+                span.title = `点击查看 ${data.mods.length} 个修饰证据`;
+                // 绑定点击事件
+                span.onclick = () => showModDetails(i + 1, aaChar, data.mods);
+            }
+
+            // 每 10 个氨基酸加一个小间隔，每 50 个换行（CSS 自动换行，这里不做强制）
+            if ((i + 1) % 10 === 0) {
+                span.style.marginRight = '5px';
+            }
+
+            container.appendChild(span);
+        }
+    }
+
+    function showModDetails(pos, aa, psmList) {
+        const modal = new bootstrap.Modal(document.getElementById('modDetailModal'));
+        document.getElementById('modalSite').innerText = `${aa}${pos}`;
+        
+        const tbody = document.getElementById('modalTableBody');
+        tbody.innerHTML = '';
+
+        // 按 Delta Mass 排序
+        psmList.sort((a, b) => parseFloat(b['Delta Mass']) - parseFloat(a['Delta Mass']));
+
+        psmList.forEach(psm => {
+            const tr = document.createElement('tr');
+            
+            // 格式化 Localization 字符串，高亮当前修饰位点
+            let locHtml = psm['MSFragger Localization']; 
+            
+            tr.innerHTML = `
+                <td>${psm['Spectrum']}</td>
+                <td class="fw-bold text-danger">${parseFloat(psm['Delta Mass']).toFixed(4)}</td>
+                <td>${psm['Observed Modifications'] || '-'}</td>
+                <td style="font-family:monospace">${locHtml}</td>
+                <td>${Number(psm['Expectation']).toExponential(2)}</td>
+            `;
+            tbody.appendChild(tr);
+        });
+
+        modal.show();
+    }
+</script>
+
+</body>
+</html>
